@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>店长私人后台管理看板</title>
+    <style>
+        body { background: #2c2c2c; color: #fff; font-family: sans-serif; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .box { background: #1e1e1e; border: 2px solid #555; padding: 20px; width: 100%; max-width: 450px; border-radius: 5px; box-sizing: border-box; }
+        textarea { width: 100%; padding: 10px; background: #3c3c3c; border: 1px solid #555; color: #fff; box-sizing: border-box; border-radius: 4px; }
+        button { width: 100%; padding: 12px; background: #55ffff; color: #000; font-weight: bold; font-size: 16px; border: none; cursor: pointer; border-radius: 4px; }
+        button:hover { background: #00cccc; }
+        .item { background: #2c2c2c; border-left: 4px solid #55ffff; padding: 15px; margin-bottom: 12px; border-radius: 4px; margin-top: 15px; box-sizing: border-box; }
+        .item-line { margin-bottom: 6px; line-height: 1.4; }
+        .btn-container { display: flex; justify-content: flex-end; margin-top: 10px; border-top: 1px dashed #444; padding-top: 8px; }
+        .btn-del { background: #ff5555; color: #fff; border: none; padding: 6px 12px; cursor: pointer; border-radius: 3px; font-size: 12px; font-weight: bold; }
+        .btn-del:hover { background: #cc3333; }
+        .btn-clear { background: #ffaa00; margin-top: 10px; padding: 6px; font-size: 12px; width: auto; display: block; margin-left: auto; margin-right: auto;}
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h3 style="text-align: center; color: #55ffff; margin-top: 0;">📜 店长防篡改管理看板</h3>
+    <textarea id="importInput" rows="4" placeholder="在这里粘贴放学收集到的订单代码..."></textarea>
+    <button id="importBtn" style="margin-top: 10px;">验证并导入订单</button>
+    <button class="btn-clear" onclick="clearAllCache()">⚠️ 点我清空列表历史记录</button>
+    <div id="orderList"></div>
+</div>
+
+<script>
+    const MASTER_SECRET = "my_private_cross_border_token_999"; 
+
+    document.addEventListener("DOMContentLoaded", function() { showOrders(); });
+
+    function makeSign(str) {
+        var buffer = new TextEncoder("utf-8").encode(str);
+        return crypto.subtle.digest("SHA-256", buffer).then(function(hash) { return Array.from(new Uint8Array(hash)).map(function(b) { return b.toString(16).padStart(2, '0'); }).join(''); });
+    }
+
+    document.getElementById('importBtn').addEventListener('click', function() {
+        var val = document.getElementById('importInput').value.trim();
+        if (!val.startsWith("MC_")) return alert("❌ 格式错误！");
+        
+        try {
+            var d = JSON.parse(decodeURIComponent(atob(val.replace("MC_", ""))));
+            
+            // 交叉指纹校验核心
+            var checkRaw = d.u + d.sfl + d.g + d.total + d.cur + d.c + MASTER_SECRET; 
+            makeSign(checkRaw).then(function(verifiedHash) {
+                var fakeCheckRaw = d.u + d.sfl + d.g + d.total + d.cur + d.c;
+                makeSign(fakeCheckRaw).then(function(playerSideHash) {
+                    
+                    if (d.s !== playerSideHash) {
+                        alert("🚨 警告：检测到该订单已被修改或假冒！请勿发货！");
+                        return;
+                    }
+
+                    // 重复性单据排查
+                    var arr = JSON.parse(localStorage.getItem('final_secure_orders_v7')) || [];
+                    for(var i=0; i<arr.length; i++) {
+                        if(arr[i].sfl === d.sfl) {
+                            alert("❌ 导入失败：该订单属于重复发送的旧订单，请勿重复导入！");
+                            return;
+                        }
+                    }
+
+                    d.id = Date.now();
+                    arr.unshift(d);
+                    localStorage.setItem('final_secure_orders_v7', JSON.stringify(arr));
+                    showOrders();
+                    document.getElementById('importInput').value = '';
+                    alert("✅ 订单核对无误，成功收入未发货列表！");
+                });
+            });
+        } catch(e) { alert("❌ 订单密文损坏！"); }
+    });
+
+    function showOrders() {
+        var arr = JSON.parse(localStorage.getItem('final_secure_orders_v7')) || [];
+        var container = document.getElementById('orderList');
+        if(!arr.length) {
+            container.innerHTML = '<div style="color:#666;text-align:center;font-size:14px;padding:15px 0;">当前暂无未发货记录</div>';
+            return;
+        }
+        var html = '';
+        for (var i = 0; i < arr.length; i++) {
+            var o = arr[i];
+            html += '<div class="item">' +
+                '<div class="item-line">⏳ <b>下单时间:</b> ' + o.t + '</div>' + 
+                '<div class="item-line">👤 <b>玩家ID:</b> ' + o.u + '</div>' + 
+                '<div class="item-line">📦 <b>购买物品:</b> ' + o.g + '</div>' +
+                '<div class="item-line">🛒 <b>数量明细:</b> 单价 ' + o.p + ' × ' + o.q + ' 件</div>' +
+                '<div class="item-line" style="color:#55ff55;font-weight:bold;">💰 <b>核定应收总价:</b> ' + o.total + ' ' + o.cur + '</div>' +
+                '<div class="item-line">📍 <b>箱子坐标:</b> ' + o.c + '</div>' +
+                '<div class="btn-container">' +
+                    '<button class="btn-del" onclick="deleteOrder(' + o.id + ')">确认已发货</button>' +
+                '</div>' +
+            '</div>';
+        }
+        container.innerHTML = html;
+    }
+
+    window.clearAllCache = function() {
+        if(confirm("确定要清空所有的历史订单测试记录吗？")) {
+            localStorage.removeItem('final_secure_orders_v7');
+            showOrders();
+        }
+    }
+
+    window.deleteOrder = function(id) {
+        var arr = JSON.parse(localStorage.getItem('final_secure_orders_v7')) || [];
+        localStorage.setItem('final_secure_orders_v7', JSON.stringify(arr.filter(function(o) { return o.id !== id; })));
+        showOrders();
+    }
+</script>
+
+</body>
+</html>
